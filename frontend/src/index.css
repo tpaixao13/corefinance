@@ -13,3 +13,11 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/* O balão do chat não deve sair na impressão (ex.: ordem de serviço) */
+@media print {
+  .woot-widget-bubble,
+  .woot-widget-holder {
+    display: none !important;
+  }
+}

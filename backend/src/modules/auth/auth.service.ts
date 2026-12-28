@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { Usuario } from '../usuarios/usuario.entity';
@@ -20,7 +21,17 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly auditoriaService: AuditoriaService,
     private readonly mailService: MailService,
+    private readonly config: ConfigService,
   ) {}
+
+  /** Assina o id do usuário logado para o Chatwoot confirmar a identidade dele no chat. */
+  chatIdentidade(usuarioId: string): { identifierHash: string | null } {
+    const chave = this.config.get<string>('CHATWOOT_HMAC_KEY');
+    if (!chave) return { identifierHash: null };
+    return {
+      identifierHash: crypto.createHmac('sha256', chave).update(usuarioId).digest('hex'),
+    };
+  }
 
   async login(dto: LoginDto, ipAddress?: string) {
     const usuario = await this.usuarioRepo.findOne({

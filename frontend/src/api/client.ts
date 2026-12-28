@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { encerrarChat } from '../lib/chatwoot';
 
 export const api = axios.create({
   baseURL: '/api/v1',
@@ -23,6 +24,7 @@ api.interceptors.response.use(
   (res) => res,
   (error) => {
     if (error.response?.status === 401) {
+      encerrarChat();
       localStorage.removeItem('token');
       localStorage.removeItem('user');
       localStorage.removeItem('empresaId');

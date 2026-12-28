@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
 import type { Usuario } from '../types';
+import { encerrarChat } from '../lib/chatwoot';
 
 interface AuthState {
   token: string | null;
@@ -37,6 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    encerrarChat();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     localStorage.removeItem('empresaId');
