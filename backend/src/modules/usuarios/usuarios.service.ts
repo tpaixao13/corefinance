@@ -35,6 +35,9 @@ export class UsuariosService {
   async criar(dto: CreateUsuarioDto, criadorId: string, criadorRole: Role, criadorEmpresaId: string): Promise<Omit<Usuario, 'senhaHash'>> {
     // ADMIN_EMPRESA só pode criar usuários da própria empresa
     if (criadorRole === Role.ADMIN_EMPRESA) {
+      if (dto.role === Role.SUPER_ADMIN) {
+        throw new ForbiddenException('Apenas um SUPER_ADMIN pode criar outro SUPER_ADMIN');
+      }
       if (dto.empresaId && dto.empresaId !== criadorEmpresaId) {
         throw new ForbiddenException('Não é possível criar usuários para outra empresa');
       }
@@ -195,6 +198,10 @@ export class UsuariosService {
 
     if (empresaId && usuario.empresaId !== empresaId) {
       throw new ForbiddenException('Acesso negado');
+    }
+    // empresaId só vem preenchido quando quem edita não é SUPER_ADMIN
+    if (empresaId && usuario.role === Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Apenas um SUPER_ADMIN pode editar outro SUPER_ADMIN');
     }
 
     if (dto.senha) {
