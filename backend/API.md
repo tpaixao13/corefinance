@@ -73,7 +73,8 @@ Query params: `?page=1&limit=50&contaId=uuid`
 |--------|------------------------------------|----------------|-------------------------|
 | POST   | /conciliacao/automatica/:contaId   | ADMIN_EMPRESA  | Executar automática     |
 | POST   | /conciliacao/manual/:contaId       | ADMIN_EMPRESA  | Conciliar manualmente   |
-| DELETE | /conciliacao/estornar/:id          | ADMIN_EMPRESA  | Estornar conciliação    |
+| POST   | /conciliacao/manual/:contaId/vincular | ADMIN_EMPRESA | Conciliar e baixar a conta escolhida |
+| DELETE | /conciliacao/estornar/:id          | ADMIN_EMPRESA  | Estornar e reabrir a conta baixada |
 | GET    | /conciliacao                       | USUARIO        | Listar conciliações     |
 
 ```

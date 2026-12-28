@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { conciliacaoApi } from '../api/conciliacao';
 import { useAuth } from '../contexts/AuthContext';
 
@@ -49,16 +49,30 @@ export function useConfirmarAutomatica(contaId: string) {
   });
 }
 
-export function useVincularErp(contaId: string) {
+/** Telas afetadas quando uma conciliação dá baixa em uma conta ou a reabre. */
+function invalidarConciliacao(qc: QueryClient, contaId: string) {
+  qc.invalidateQueries({ queryKey: ['conciliacao', 'pendentes', contaId] });
+  qc.invalidateQueries({ queryKey: ['dashboard'] });
+  qc.invalidateQueries({ queryKey: ['despesas'] });
+  qc.invalidateQueries({ queryKey: ['contas-pagar'] });
+  qc.invalidateQueries({ queryKey: ['contas-receber'] });
+  qc.invalidateQueries({ queryKey: ['dre'] });
+  qc.invalidateQueries({ queryKey: ['relatorio-financeiro'] });
+}
+
+export function useVincularConta(contaId: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ extratoId, contaErpId, tipo }: { extratoId: string; contaErpId: string; tipo: 'PAGAR' | 'RECEBER' }) =>
-      conciliacaoApi.vincularErp(extratoId, contaErpId, tipo),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['conciliacao', 'pendentes', contaId] });
-      qc.invalidateQueries({ queryKey: ['contas-pagar'] });
-      qc.invalidateQueries({ queryKey: ['contas-receber'] });
-      qc.invalidateQueries({ queryKey: ['dashboard'] });
-    },
+    mutationFn: ({ lancamentoId, contaErpId }: { lancamentoId: string; contaErpId: string }) =>
+      conciliacaoApi.vincularConta(contaId, lancamentoId, contaErpId),
+    onSuccess: () => invalidarConciliacao(qc, contaId),
+  });
+}
+
+export function useEstornarConciliacao(contaId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (conciliacaoId: string) => conciliacaoApi.estornar(conciliacaoId),
+    onSuccess: () => invalidarConciliacao(qc, contaId),
   });
 }

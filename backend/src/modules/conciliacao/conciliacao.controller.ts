@@ -25,6 +25,7 @@ import { Role } from '../usuarios/usuario.entity';
 import { ChavePermissao } from '../usuarios/usuario-permissao.entity';
 import { ConciliacaoService, ConfirmarMatchDto } from './conciliacao.service';
 import { ConciliacaoManualDto } from './dto/conciliacao-manual.dto';
+import { VincularContaDto } from './dto/vincular-conta.dto';
 
 class MatchItemDto implements ConfirmarMatchDto {
   @IsUUID()
@@ -105,6 +106,19 @@ export class ConciliacaoController {
     @Headers('x-empresa-id') header: string,
   ) {
     return this.conciliacaoService.executarManual(dto, contaId, this.resolveEmpresaId(user, header), user.id);
+  }
+
+  @Post('manual/:contaId/vincular')
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN_EMPRESA)
+  @RequerPermissao(ChavePermissao.CONCILIACAO_EXECUTAR)
+  @UseGuards(PermissaoGuard)
+  vincularConta(
+    @Param('contaId', ParseUUIDPipe) contaId: string,
+    @Body() dto: VincularContaDto,
+    @CurrentUser() user: { id: string; role: Role; empresaId: string },
+    @Headers('x-empresa-id') header: string,
+  ) {
+    return this.conciliacaoService.vincularConta(dto, contaId, this.resolveEmpresaId(user, header), user.id);
   }
 
   @Delete('estornar/:conciliacaoId')

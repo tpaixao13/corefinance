@@ -156,8 +156,8 @@ Exibidos no topo, mostram totais de todas as contas da empresa:
 |---|---|
 | **Contas Ativas** | Número total de contas bancárias ativas. |
 | **Saldo Consolidado** | Soma dos saldos atuais de todas as contas. Fica em azul se positivo, vermelho se negativo. |
-| **Total Entradas** | Soma de todos os créditos conciliados no período. |
-| **Total Saídas** | Soma de todos os débitos conciliados no período. |
+| **Total Entradas** | Soma de todos os créditos no período selecionado. |
+| **Total Saídas** | Soma de todos os débitos no período selecionado. |
 
 ### Painel por Conta
 
@@ -437,9 +437,9 @@ Número amarelo ao lado do título "Conciliação" mostrando quantos lançamento
 
 Exibe os lançamentos importados com status **Pendente**. Colunas: Data, Descrição, Valor, Tipo, Ações.
 
-Para cada lançamento, o ADMIN_EMPRESA pode vincular manualmente a uma Conta a Pagar ou Conta a Receber existente (botão de vínculo na coluna de ações). Após vinculação, o status muda para **Conciliado** e a conta a pagar/receber tem seu status atualizado automaticamente para Paga/Recebida.
+Para cada lançamento, o botão **Vincular conta** permite escolher uma Conta a Pagar ou Conta a Receber em aberto, mesmo com valor diferente (a conta é baixada por inteiro). O botão **Conciliar** apenas marca o lançamento, sem dar baixa em nenhuma conta. Após vinculação, o status muda para **Conciliado** e a conta a pagar/receber tem seu status atualizado automaticamente para Paga/Recebida.
 
-**Estornar conciliação:** É possível desfazer uma conciliação já realizada, retornando o lançamento ao status Pendente e a conta a pagar/receber ao status original.
+**Estornar conciliação:** Clique em **Ver conciliados ou estornar uma conciliação** e use o botão **Estornar**. É possível desfazer uma conciliação já realizada, retornando o lançamento ao status Pendente e a conta a pagar/receber ao status original.
 
 ### Paginação
 

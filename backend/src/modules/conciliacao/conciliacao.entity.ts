@@ -61,6 +61,13 @@ export class Conciliacao {
   @Column({ length: 500, nullable: true })
   observacao: string;
 
+  /** Conta baixada por esta conciliação, reaberta no estorno */
+  @Column({ name: 'conta_pagar_id', type: 'uuid', nullable: true })
+  contaPagarId: string | null;
+
+  @Column({ name: 'conta_receber_id', type: 'uuid', nullable: true })
+  contaReceberId: string | null;
+
   @Column({ name: 'usuario_id', type: 'uuid', nullable: true })
   usuarioId: string;
 

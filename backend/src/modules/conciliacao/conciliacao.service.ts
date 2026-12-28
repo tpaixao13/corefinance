@@ -4,12 +4,13 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource, LessThanOrEqual } from 'typeorm';
+import { Repository, DataSource, EntityManager, LessThanOrEqual } from 'typeorm';
 import { Conciliacao, TipoConciliacao, StatusConciliacaoRegistro } from './conciliacao.entity';
-import { ExtratoLancamento, StatusConciliacao } from '../extratos/extrato-lancamento.entity';
+import { ExtratoLancamento, StatusConciliacao, TipoLancamento } from '../extratos/extrato-lancamento.entity';
 import { ContaPagar, StatusContaPagar } from '../contas-pagar/conta-pagar.entity';
 import { ContaReceber, StatusContaReceber } from '../contas-receber/conta-receber.entity';
 import { ConciliacaoManualDto } from './dto/conciliacao-manual.dto';
+import { VincularContaDto } from './dto/vincular-conta.dto';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AcaoAuditoria } from '../auditoria/auditoria-log.entity';
 
@@ -43,6 +44,13 @@ export interface ConfirmarMatchDto {
   contaErpId: string;
   tipo: 'PAGAR' | 'RECEBER';
 }
+
+type TipoContaErp = 'PAGAR' | 'RECEBER';
+
+const PREFIXO_OBSERVACAO: Record<TipoContaErp, string> = {
+  PAGAR: 'Conta a Pagar: ',
+  RECEBER: 'Conta a Receber: ',
+};
 
 function toDateStr(d: Date | string): string {
   if (d instanceof Date) return d.toISOString().split('T')[0];
@@ -85,10 +93,97 @@ export class ConciliacaoService {
     private readonly auditoriaService: AuditoriaService,
   ) {}
 
+  /** Débito baixa conta a pagar; crédito baixa conta a receber. */
+  private tipoContaDo(lancamento: ExtratoLancamento): TipoContaErp {
+    return lancamento.tipo === TipoLancamento.CREDITO ? 'RECEBER' : 'PAGAR';
+  }
+
+  /** Trava o lançamento até o fim da transação, para não ser conciliado duas vezes ao mesmo tempo. */
+  private travarLancamento(
+    manager: EntityManager,
+    id: string,
+    contaId: string,
+    empresaId: string,
+  ): Promise<ExtratoLancamento | null> {
+    return manager.findOne(ExtratoLancamento, {
+      where: { id, contaId, empresaId },
+      lock: { mode: 'pessimistic_write' },
+    });
+  }
+
+  /** Dá baixa na conta somente se ela ainda estiver aberta. Retorna a descrição, ou null se não deu baixa. */
+  private async baixarConta(
+    manager: EntityManager,
+    tipo: TipoContaErp,
+    id: string,
+    empresaId: string,
+  ): Promise<string | null> {
+    if (tipo === 'RECEBER') {
+      const { affected } = await manager.update(
+        ContaReceber,
+        { id, empresaId, status: StatusContaReceber.ABERTA },
+        { status: StatusContaReceber.RECEBIDA },
+      );
+      if (!affected) return null;
+      return (await manager.findOneByOrFail(ContaReceber, { id })).descricao;
+    }
+
+    const { affected } = await manager.update(
+      ContaPagar,
+      { id, empresaId, status: StatusContaPagar.ABERTA },
+      { status: StatusContaPagar.PAGA },
+    );
+    if (!affected) return null;
+    return (await manager.findOneByOrFail(ContaPagar, { id })).descricao;
+  }
+
+  /** Baixa a conta, registra a conciliação com o vínculo e marca o lançamento como conciliado. */
+  private async conciliarComConta(
+    manager: EntityManager,
+    lancamento: ExtratoLancamento,
+    contaErpId: string,
+    tipoConciliacao: TipoConciliacao,
+    usuarioId: string,
+  ): Promise<Conciliacao | null> {
+    const tipo = this.tipoContaDo(lancamento);
+    const descricao = await this.baixarConta(manager, tipo, contaErpId, lancamento.empresaId);
+    if (descricao === null) return null;
+
+    return this.registrarConciliacao(manager, lancamento, {
+      tipo: tipoConciliacao,
+      observacao: `${PREFIXO_OBSERVACAO[tipo]}${descricao}`,
+      usuarioId,
+      contaPagarId: tipo === 'PAGAR' ? contaErpId : null,
+      contaReceberId: tipo === 'RECEBER' ? contaErpId : null,
+    });
+  }
+
+  private async registrarConciliacao(
+    manager: EntityManager,
+    lancamento: ExtratoLancamento,
+    dados: Partial<Conciliacao>,
+  ): Promise<Conciliacao> {
+    const conciliacao = await manager.save(
+      manager.create(Conciliacao, {
+        ...dados,
+        empresaId: lancamento.empresaId,
+        contaId: lancamento.contaId,
+        lancamentoExtratoId: lancamento.id,
+        status: StatusConciliacaoRegistro.CONCILIADO,
+      }),
+    );
+    await manager.update(ExtratoLancamento, lancamento.id, {
+      statusConciliacao: StatusConciliacao.CONCILIADO,
+      conciliacaoId: conciliacao.id,
+    });
+    return conciliacao;
+  }
+
   /**
    * Conciliação automática por conta.
-   * CRÉDITO no extrato → busca Conta a Receber com mesmo valor e data ±5 dias.
-   * DÉBITO no extrato  → busca Conta a Pagar com mesmo valor e data ±5 dias.
+   * CRÉDITO no extrato → busca Conta a Receber aberta com o mesmo valor.
+   * DÉBITO no extrato  → busca Conta a Pagar aberta com o mesmo valor.
+   * Considera vencimentos até 30 dias após o lançamento e escolhe o mais próximo.
    */
   async executarAutomatica(
     contaId: string,
@@ -103,23 +198,22 @@ export class ConciliacaoService {
       order: { data: 'ASC' },
     });
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
     let conciliados = 0;
     let naoEncontrados = 0;
 
-    try {
-      for (const lancamento of lancamentos) {
+    await this.dataSource.transaction(async (manager) => {
+      for (const { id } of lancamentos) {
+        const lancamento = await this.travarLancamento(manager, id, contaId, empresaId);
+        // Pode ter sido conciliado ou excluído por outra pessoa enquanto a rotina rodava
+        if (!lancamento || lancamento.statusConciliacao === StatusConciliacao.CONCILIADO) continue;
+
         const dataStr = toDateStr(lancamento.data as unknown as Date | string);
         const limiteF = shiftDate(dataStr, 30);
         const valor = Number(lancamento.valor);
 
-        let conciliacaoId: string | null = null;
-
-        if (lancamento.tipo === 'CREDITO') {
-          const crs = await queryRunner.manager.find(ContaReceber, {
+        let contaErpId: string | undefined;
+        if (this.tipoContaDo(lancamento) === 'RECEBER') {
+          const crs = await manager.find(ContaReceber, {
             where: {
               empresaId,
               valor: valor as any,
@@ -127,26 +221,9 @@ export class ConciliacaoService {
               dataRecebimento: LessThanOrEqual(limiteF) as any,
             },
           });
-          const cr = maisProxima(crs, dataStr, 'dataRecebimento')[0];
-          if (cr) {
-            const conc = queryRunner.manager.create(Conciliacao, {
-              empresaId,
-              contaId,
-              lancamentoExtratoId: lancamento.id,
-              tipo: TipoConciliacao.AUTOMATICA,
-              status: StatusConciliacaoRegistro.CONCILIADO,
-              observacao: `Conta a Receber: ${cr.descricao}`,
-              usuarioId,
-            });
-            const saved = await queryRunner.manager.save(conc);
-            conciliacaoId = saved.id;
-            await queryRunner.manager.update(ContaReceber, cr.id, {
-              status: StatusContaReceber.RECEBIDA,
-            });
-            conciliados++;
-          }
+          contaErpId = maisProxima(crs, dataStr, 'dataRecebimento')[0]?.id;
         } else {
-          const cps = await queryRunner.manager.find(ContaPagar, {
+          const cps = await manager.find(ContaPagar, {
             where: {
               empresaId,
               valor: valor as any,
@@ -154,46 +231,25 @@ export class ConciliacaoService {
               dataVencimento: LessThanOrEqual(limiteF) as any,
             },
           });
-          const cp = maisProxima(cps, dataStr, 'dataVencimento')[0];
-          if (cp) {
-            const conc = queryRunner.manager.create(Conciliacao, {
-              empresaId,
-              contaId,
-              lancamentoExtratoId: lancamento.id,
-              tipo: TipoConciliacao.AUTOMATICA,
-              status: StatusConciliacaoRegistro.CONCILIADO,
-              observacao: `Conta a Pagar: ${cp.descricao}`,
-              usuarioId,
-            });
-            const saved = await queryRunner.manager.save(conc);
-            conciliacaoId = saved.id;
-            await queryRunner.manager.update(ContaPagar, cp.id, {
-              status: StatusContaPagar.PAGA,
-            });
-            conciliados++;
-          }
+          contaErpId = maisProxima(cps, dataStr, 'dataVencimento')[0]?.id;
         }
 
-        if (conciliacaoId) {
-          await queryRunner.manager.update(ExtratoLancamento, lancamento.id, {
-            statusConciliacao: StatusConciliacao.CONCILIADO,
-            conciliacaoId,
-          });
+        const conciliacao = contaErpId
+          ? await this.conciliarComConta(
+              manager, lancamento, contaErpId, TipoConciliacao.AUTOMATICA, usuarioId,
+            )
+          : null;
+
+        if (conciliacao) {
+          conciliados++;
         } else {
-          await queryRunner.manager.update(ExtratoLancamento, lancamento.id, {
+          await manager.update(ExtratoLancamento, lancamento.id, {
             statusConciliacao: StatusConciliacao.NAO_ENCONTRADO,
           });
           naoEncontrados++;
         }
       }
-
-      await queryRunner.commitTransaction();
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      throw err;
-    } finally {
-      await queryRunner.release();
-    }
+    });
 
     const pendentes = lancamentos.length - conciliados - naoEncontrados;
 
@@ -308,63 +364,23 @@ export class ConciliacaoService {
     empresaId: string,
     usuarioId: string,
   ): Promise<ResultadoConciliacao> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
     let conciliados = 0;
     let naoEncontrados = 0;
 
-    try {
+    await this.dataSource.transaction(async (manager) => {
       for (const m of matchesSelecionados) {
-        const lancamento = await queryRunner.manager.findOne(ExtratoLancamento, {
-          where: { id: m.lancamentoId, contaId, empresaId },
-        });
-        if (!lancamento) continue;
+        const lancamento = await this.travarLancamento(manager, m.lancamentoId, contaId, empresaId);
+        if (!lancamento || lancamento.statusConciliacao === StatusConciliacao.CONCILIADO) continue;
+        // Débito só pode baixar conta a pagar, e crédito só conta a receber
+        if (this.tipoContaDo(lancamento) !== m.tipo) continue;
 
-        let descricaoConta = '';
-
-        if (m.tipo === 'RECEBER') {
-          const cr = await queryRunner.manager.findOne(ContaReceber, {
-            where: { id: m.contaErpId, empresaId, status: StatusContaReceber.ABERTA },
-          });
-          if (!cr) { naoEncontrados++; continue; }
-          await queryRunner.manager.update(ContaReceber, cr.id, { status: StatusContaReceber.RECEBIDA });
-          descricaoConta = `Conta a Receber: ${cr.descricao}`;
-        } else {
-          const cp = await queryRunner.manager.findOne(ContaPagar, {
-            where: { id: m.contaErpId, empresaId, status: StatusContaPagar.ABERTA },
-          });
-          if (!cp) { naoEncontrados++; continue; }
-          await queryRunner.manager.update(ContaPagar, cp.id, { status: StatusContaPagar.PAGA });
-          descricaoConta = `Conta a Pagar: ${cp.descricao}`;
-        }
-
-        const conc = queryRunner.manager.create(Conciliacao, {
-          empresaId,
-          contaId,
-          lancamentoExtratoId: lancamento.id,
-          tipo: TipoConciliacao.AUTOMATICA,
-          status: StatusConciliacaoRegistro.CONCILIADO,
-          observacao: descricaoConta,
-          usuarioId,
-        });
-        const saved = await queryRunner.manager.save(conc);
-
-        await queryRunner.manager.update(ExtratoLancamento, lancamento.id, {
-          statusConciliacao: StatusConciliacao.CONCILIADO,
-          conciliacaoId: saved.id,
-        });
-        conciliados++;
+        const conciliacao = await this.conciliarComConta(
+          manager, lancamento, m.contaErpId, TipoConciliacao.AUTOMATICA, usuarioId,
+        );
+        if (conciliacao) conciliados++;
+        else naoEncontrados++;
       }
-
-      await queryRunner.commitTransaction();
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      throw err;
-    } finally {
-      await queryRunner.release();
-    }
+    });
 
     await this.auditoriaService.registrar({
       usuarioId,
@@ -378,94 +394,180 @@ export class ConciliacaoService {
     return { conciliados, pendentes: 0, naoEncontrados };
   }
 
+  /** Concilia sem dar baixa em nenhuma conta a pagar/receber. */
   async executarManual(
     dto: ConciliacaoManualDto,
     contaId: string,
     empresaId: string,
     usuarioId: string,
   ): Promise<Conciliacao> {
-    const lancamento = await this.lancamentoRepo.findOne({
-      where: { id: dto.lancamentoExtratoId, contaId, empresaId },
-    });
+    const conciliacao = await this.dataSource.transaction(async (manager) => {
+      const lancamento = await this.travarLancamento(
+        manager, dto.lancamentoExtratoId, contaId, empresaId,
+      );
+      if (!lancamento) throw new NotFoundException('Lançamento não encontrado');
+      if (lancamento.statusConciliacao === StatusConciliacao.CONCILIADO) {
+        throw new BadRequestException('Lançamento já conciliado');
+      }
 
-    if (!lancamento) throw new NotFoundException('Lançamento não encontrado');
-
-    if (lancamento.statusConciliacao === StatusConciliacao.CONCILIADO) {
-      throw new BadRequestException('Lançamento já conciliado');
-    }
-
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
-
-    try {
-      const conciliacao = queryRunner.manager.create(Conciliacao, {
-        empresaId,
-        contaId,
-        lancamentoExtratoId: lancamento.id,
+      return this.registrarConciliacao(manager, lancamento, {
         tipo: TipoConciliacao.MANUAL,
-        status: StatusConciliacaoRegistro.CONCILIADO,
         observacao: dto.observacao,
         usuarioId,
       });
-      const conciliacaoSalva = await queryRunner.manager.save(conciliacao);
-
-      await queryRunner.manager.update(ExtratoLancamento, lancamento.id, {
-        statusConciliacao: StatusConciliacao.CONCILIADO,
-        conciliacaoId: conciliacaoSalva.id,
-      });
-
-      await queryRunner.commitTransaction();
-
-      await this.auditoriaService.registrar({
-        usuarioId,
-        empresaId,
-        acao: AcaoAuditoria.CONCILIACAO_MANUAL,
-        entidade: 'extrato_lancamento',
-        entidadeId: lancamento.id,
-        dadosDepois: { tipo: TipoConciliacao.MANUAL, observacao: dto.observacao },
-      });
-
-      return conciliacaoSalva;
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      throw err;
-    } finally {
-      await queryRunner.release();
-    }
-  }
-
-  async estornar(conciliacaoId: string, empresaId: string, usuarioId: string): Promise<void> {
-    const conciliacao = await this.conciliacaoRepo.findOne({
-      where: { id: conciliacaoId, empresaId },
     });
 
-    if (!conciliacao) throw new NotFoundException('Conciliação não encontrada');
-    if (conciliacao.status === StatusConciliacaoRegistro.ESTORNADO) {
-      throw new BadRequestException('Conciliação já estornada');
+    await this.auditoriaService.registrar({
+      usuarioId,
+      empresaId,
+      acao: AcaoAuditoria.CONCILIACAO_MANUAL,
+      entidade: 'extrato_lancamento',
+      entidadeId: conciliacao.lancamentoExtratoId,
+      dadosDepois: { tipo: TipoConciliacao.MANUAL, observacao: dto.observacao },
+    });
+
+    return conciliacao;
+  }
+
+  /** Concilia com a conta escolhida pelo usuário e dá baixa nela, mesmo que o valor seja diferente. */
+  async vincularConta(
+    dto: VincularContaDto,
+    contaId: string,
+    empresaId: string,
+    usuarioId: string,
+  ): Promise<Conciliacao> {
+    const conciliacao = await this.dataSource.transaction(async (manager) => {
+      const lancamento = await this.travarLancamento(
+        manager, dto.lancamentoExtratoId, contaId, empresaId,
+      );
+      if (!lancamento) throw new NotFoundException('Lançamento não encontrado');
+      if (lancamento.statusConciliacao === StatusConciliacao.CONCILIADO) {
+        throw new BadRequestException('Lançamento já conciliado');
+      }
+
+      const registrada = await this.conciliarComConta(
+        manager, lancamento, dto.contaErpId, TipoConciliacao.MANUAL, usuarioId,
+      );
+      if (!registrada) {
+        throw new BadRequestException('Conta não encontrada ou não está mais em aberto');
+      }
+      return registrada;
+    });
+
+    await this.auditoriaService.registrar({
+      usuarioId,
+      empresaId,
+      acao: AcaoAuditoria.CONCILIACAO_MANUAL,
+      entidade: 'extrato_lancamento',
+      entidadeId: conciliacao.lancamentoExtratoId,
+      dadosDepois: {
+        tipo: TipoConciliacao.MANUAL,
+        observacao: conciliacao.observacao,
+        contaPagarId: conciliacao.contaPagarId,
+        contaReceberId: conciliacao.contaReceberId,
+      },
+    });
+
+    return conciliacao;
+  }
+
+  /**
+   * Descobre qual conta foi baixada pela conciliação.
+   * Conciliações automáticas antigas não guardavam o vínculo: nesse caso a conta é procurada
+   * pela descrição e pelo valor, e o estorno é recusado se houver dúvida sobre qual é.
+   */
+  private async identificarContaBaixada(
+    manager: EntityManager,
+    conciliacao: Conciliacao,
+  ): Promise<{ tipo: TipoContaErp; id: string } | null> {
+    if (conciliacao.contaPagarId) return { tipo: 'PAGAR', id: conciliacao.contaPagarId };
+    if (conciliacao.contaReceberId) return { tipo: 'RECEBER', id: conciliacao.contaReceberId };
+    if (conciliacao.tipo === TipoConciliacao.MANUAL) return null; // não baixou nenhuma conta
+
+    const { empresaId, observacao } = conciliacao;
+    const lancamento = await manager.findOneByOrFail(ExtratoLancamento, {
+      id: conciliacao.lancamentoExtratoId,
+    });
+    const tipo = this.tipoContaDo(lancamento);
+    const prefixo = PREFIXO_OBSERVACAO[tipo];
+    if (!observacao?.startsWith(prefixo)) return null;
+
+    const descricao = observacao.slice(prefixo.length);
+    const valor = lancamento.valor;
+    const contas: { id: string }[] =
+      tipo === 'PAGAR'
+        ? await manager.findBy(ContaPagar, { empresaId, descricao, valor, status: StatusContaPagar.PAGA })
+        : await manager.findBy(ContaReceber, { empresaId, descricao, valor, status: StatusContaReceber.RECEBIDA });
+
+    // Ativas com a mesma descrição (inclui a própria): as que têm vínculo já dizem de quem é a conta
+    const ativas = await manager.findBy(Conciliacao, {
+      empresaId,
+      observacao,
+      status: StatusConciliacaoRegistro.CONCILIADO,
+    });
+    const vinculadas = new Set(ativas.map((c) => c.contaPagarId ?? c.contaReceberId));
+    const candidatas = contas.filter((c) => !vinculadas.has(c.id));
+    if (candidatas.length === 0) return null; // a conta foi excluída depois
+
+    const semVinculo = ativas.filter((c) => !c.contaPagarId && !c.contaReceberId);
+    if (candidatas.length > 1 || semVinculo.length > 1) {
+      throw new BadRequestException(
+        'Há mais de uma conta com a mesma descrição e valor desta conciliação antiga. ' +
+          'Fale com o suporte para estornar.',
+      );
     }
+    return { tipo, id: candidatas[0].id };
+  }
 
-    const queryRunner = this.dataSource.createQueryRunner();
-    await queryRunner.connect();
-    await queryRunner.startTransaction();
+  /** Desfaz a conciliação: o lançamento volta a pendente e a conta baixada volta a ficar em aberto. */
+  async estornar(
+    conciliacaoId: string,
+    empresaId: string,
+    usuarioId: string,
+  ): Promise<{ contaReaberta: boolean }> {
+    const { conta, contaReaberta } = await this.dataSource.transaction(async (manager) => {
+      const conciliacao = await manager.findOne(Conciliacao, {
+        where: { id: conciliacaoId, empresaId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!conciliacao) throw new NotFoundException('Conciliação não encontrada');
+      if (conciliacao.status === StatusConciliacaoRegistro.ESTORNADO) {
+        throw new BadRequestException('Conciliação já estornada');
+      }
 
-    try {
-      await queryRunner.manager.update(Conciliacao, conciliacaoId, {
+      const baixada = await this.identificarContaBaixada(manager, conciliacao);
+      let reabertas = 0;
+      if (baixada?.tipo === 'PAGAR') {
+        const r = await manager.update(
+          ContaPagar,
+          { id: baixada.id, empresaId, status: StatusContaPagar.PAGA },
+          { status: StatusContaPagar.ABERTA },
+        );
+        reabertas = r.affected ?? 0;
+      } else if (baixada) {
+        const r = await manager.update(
+          ContaReceber,
+          { id: baixada.id, empresaId, status: StatusContaReceber.RECEBIDA },
+          { status: StatusContaReceber.ABERTA },
+        );
+        reabertas = r.affected ?? 0;
+      }
+
+      await manager.update(Conciliacao, conciliacaoId, {
         status: StatusConciliacaoRegistro.ESTORNADO,
       });
+      // Só libera o lançamento se ele ainda apontar para esta conciliação
+      await manager.update(
+        ExtratoLancamento,
+        { id: conciliacao.lancamentoExtratoId, conciliacaoId },
+        {
+          statusConciliacao: StatusConciliacao.PENDENTE,
+          conciliacaoId: null as unknown as string,
+        },
+      );
 
-      await queryRunner.manager.update(ExtratoLancamento, conciliacao.lancamentoExtratoId, {
-        statusConciliacao: StatusConciliacao.PENDENTE,
-        conciliacaoId: null as unknown as string,
-      });
-
-      await queryRunner.commitTransaction();
-    } catch (err) {
-      await queryRunner.rollbackTransaction();
-      throw err;
-    } finally {
-      await queryRunner.release();
-    }
+      return { conta: baixada, contaReaberta: reabertas > 0 };
+    });
 
     await this.auditoriaService.registrar({
       usuarioId,
@@ -473,7 +575,10 @@ export class ConciliacaoService {
       acao: AcaoAuditoria.ESTORNO_CONCILIACAO,
       entidade: 'conciliacao',
       entidadeId: conciliacaoId,
+      dadosDepois: { contaReaberta, conta },
     });
+
+    return { contaReaberta };
   }
 
   async listar(empresaId: string, contaId?: string, page = 1, limit = 50) {

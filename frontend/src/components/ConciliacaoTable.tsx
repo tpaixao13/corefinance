@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { CheckCheck, Link } from 'lucide-react';
+import { CheckCheck, Link, Undo2 } from 'lucide-react';
 import type { Lancamento } from '../types';
-import { useConciliarManual } from '../hooks/useConciliacao';
-import VincularErpModal from './VincularErpModal';
+import { useConciliarManual, useEstornarConciliacao } from '../hooks/useConciliacao';
+import { mensagemErro } from '../lib/erro';
+import VincularContaModal from './VincularContaModal';
 
 const brl = (v: string | number) =>
   new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v));
@@ -16,29 +17,71 @@ interface Props {
   pendentes: Lancamento[];
   contaId: string;
   banco: string;
-  canVincularErp?: boolean;
 }
 
-export default function ConciliacaoTable({ pendentes, contaId, banco, canVincularErp = false }: Props) {
+export default function ConciliacaoTable({ pendentes, contaId, banco }: Props) {
   const [observacoes, setObservacoes] = useState<Record<string, string>>({});
   const [vinculando, setVinculando] = useState<Lancamento | null>(null);
+  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
   const { mutate: conciliar, isPending, variables } = useConciliarManual(contaId);
+  const { mutate: estornar, isPending: estornando } = useEstornarConciliacao(contaId);
 
   function handleConciliar(l: Lancamento) {
     if (!confirm(`Conciliar "${l.descricao ?? l.idExterno}" — ${brl(l.valor)}?`)) return;
-    conciliar({ lancamentoExtratoId: l.id, observacao: observacoes[l.id] || undefined });
+    setAviso(null);
+    conciliar(
+      { lancamentoExtratoId: l.id, observacao: observacoes[l.id] || undefined },
+      { onError: (e) => setAviso({ tipo: 'erro', texto: mensagemErro(e, 'Erro ao conciliar.') }) },
+    );
   }
+
+  function handleEstornar(l: Lancamento) {
+    if (!l.conciliacaoId) return;
+    if (
+      !confirm(
+        `Estornar a conciliação de "${l.descricao ?? l.idExterno}" — ${brl(l.valor)}?\n\n` +
+          'O lançamento volta a pendente. Se uma conta foi baixada, ela volta a ficar em aberto.',
+      )
+    ) return;
+    setAviso(null);
+    estornar(l.conciliacaoId, {
+      onSuccess: ({ contaReaberta }) =>
+        setAviso({
+          tipo: 'ok',
+          texto: contaReaberta
+            ? 'Conciliação estornada. A conta voltou a ficar em aberto.'
+            : 'Conciliação estornada. Nenhuma conta precisou ser reaberta.',
+        }),
+      onError: (e) => setAviso({ tipo: 'erro', texto: mensagemErro(e, 'Erro ao estornar.') }),
+    });
+  }
+
+  const avisoBox = aviso && (
+    <div
+      className={`mb-4 border rounded-lg p-3 text-sm ${
+        aviso.tipo === 'ok'
+          ? 'bg-green-50 border-green-200 text-green-700'
+          : 'bg-red-50 border-red-200 text-red-600'
+      }`}
+    >
+      {aviso.texto}
+    </div>
+  );
 
   if (pendentes.length === 0) {
     return (
-      <div className="text-center py-16 text-gray-400 text-sm">
-        Nenhum lançamento pendente encontrado.
-      </div>
+      <>
+        {avisoBox}
+        <div className="text-center py-16 text-gray-400 text-sm">
+          Nenhum lançamento encontrado.
+        </div>
+      </>
     );
   }
 
   return (
     <>
+      {avisoBox}
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -55,6 +98,7 @@ export default function ConciliacaoTable({ pendentes, contaId, banco, canVincula
           </thead>
           <tbody className="divide-y divide-gray-100">
             {pendentes.map((l) => {
+              const conciliado = l.statusConciliacao === 'CONCILIADO';
               const conciliando = isPending && variables?.lancamentoExtratoId === l.id;
               return (
                 <tr key={l.id} className={`transition-colors ${l.statusConciliacao === 'NAO_ENCONTRADO' ? 'bg-orange-50 hover:bg-orange-100' : 'hover:bg-gray-50'}`}>
@@ -80,7 +124,11 @@ export default function ConciliacaoTable({ pendentes, contaId, banco, canVincula
                     {l.tipo === 'DEBITO' ? '−' : '+'}{brl(l.valor)}
                   </td>
                   <td className="py-3 pr-4">
-                    {l.statusConciliacao === 'NAO_ENCONTRADO' ? (
+                    {conciliado ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                        Conciliado
+                      </span>
+                    ) : l.statusConciliacao === 'NAO_ENCONTRADO' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-orange-100 text-orange-700">
                         Não encontrado
                       </span>
@@ -91,37 +139,48 @@ export default function ConciliacaoTable({ pendentes, contaId, banco, canVincula
                     )}
                   </td>
                   <td className="py-3 pr-4">
-                    <input
-                      type="text"
-                      value={observacoes[l.id] ?? ''}
-                      onChange={(e) => setObservacoes((o) => ({ ...o, [l.id]: e.target.value }))}
-                      placeholder="Opcional"
-                      className="border border-gray-200 rounded-lg px-2 py-1 text-xs w-36 focus:outline-none focus:ring-1 focus:ring-blue-400"
-                    />
+                    {!conciliado && (
+                      <input
+                        type="text"
+                        value={observacoes[l.id] ?? ''}
+                        onChange={(e) => setObservacoes((o) => ({ ...o, [l.id]: e.target.value }))}
+                        placeholder="Opcional"
+                        className="border border-gray-200 rounded-lg px-2 py-1 text-xs w-36 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                      />
+                    )}
                   </td>
                   <td className="py-3">
-                    <div className="flex items-center gap-2">
+                    {conciliado ? (
                       <button
-                        onClick={() => handleConciliar(l)}
-                        disabled={conciliando || isPending}
-                        className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        onClick={() => handleEstornar(l)}
+                        disabled={estornando || !l.conciliacaoId}
+                        className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
-                        <CheckCheck size={13} />
-                        {conciliando ? 'Salvando...' : 'Conciliar'}
+                        <Undo2 size={13} />
+                        Estornar
                       </button>
-
-                      {canVincularErp && (
+                    ) : (
+                      <div className="flex items-center gap-2">
                         <button
-                          onClick={() => setVinculando(l)}
+                          onClick={() => handleConciliar(l)}
+                          disabled={conciliando || isPending}
+                          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                        >
+                          <CheckCheck size={13} />
+                          {conciliando ? 'Salvando...' : 'Conciliar'}
+                        </button>
+
+                        <button
+                          onClick={() => { setAviso(null); setVinculando(l); }}
                           disabled={isPending}
-                          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                          title="Vincular a conta ERP"
+                          className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-purple-50 text-purple-600 hover:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                          title="Escolher a conta a pagar ou a receber e dar baixa nela"
                         >
                           <Link size={13} />
-                          ERP
+                          Vincular conta
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               );
@@ -131,7 +190,7 @@ export default function ConciliacaoTable({ pendentes, contaId, banco, canVincula
       </div>
 
       {vinculando && (
-        <VincularErpModal
+        <VincularContaModal
           lancamento={vinculando}
           contaId={contaId}
           onClose={() => setVinculando(null)}

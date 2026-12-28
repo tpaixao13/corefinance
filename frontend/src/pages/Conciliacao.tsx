@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { GitMerge, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { contasApi } from '../api/contas';
 import { usePendentes } from '../hooks/useConciliacao';
 import { useAuth } from '../contexts/AuthContext';
@@ -15,7 +15,7 @@ const LIMIT = 50;
 const FILTROS_VAZIOS = { dataInicio: '', dataFim: '', tipo: '' as const };
 
 export default function Conciliacao() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [searchParams] = useSearchParams();
   const statusFiltro = searchParams.get('status'); // PENDENTE | CONCILIADO | NAO_ENCONTRADO | null
   const [page, setPage] = useState(1);
@@ -80,12 +80,18 @@ export default function Conciliacao() {
         )}
       </div>
 
+      {!statusFiltro && (
+        <Link to="/conciliacao?status=CONCILIADO" className="inline-block text-sm text-blue-600 hover:underline">
+          Ver conciliados ou estornar uma conciliação
+        </Link>
+      )}
+
       {statusFiltro && (
         <div className="bg-blue-50 border border-blue-200 text-blue-700 rounded-lg px-4 py-2 text-sm flex items-center justify-between">
           <span>
             Filtrando por: <strong>{statusFiltro === 'CONCILIADO' ? 'Conciliados' : statusFiltro === 'PENDENTE' ? 'Pendentes' : 'Não encontrados'}</strong>
           </span>
-          <a href="/conciliacao" className="text-blue-500 hover:underline text-xs">Limpar filtro</a>
+          <Link to="/conciliacao" className="text-blue-500 hover:underline text-xs">Limpar filtro</Link>
         </div>
       )}
 
@@ -122,7 +128,6 @@ export default function Conciliacao() {
             pendentes={pendentes}
             contaId={filtros.contaId}
             banco={contaAtiva ? `${contaAtiva.banco} — ${contaAtiva.numero}` : ''}
-            canVincularErp={user?.role === 'ADMIN_EMPRESA'}
           />
         )}
       </div>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X, Link } from 'lucide-react';
-import { useVincularErp } from '../hooks/useConciliacao';
+import { useVincularConta } from '../hooks/useConciliacao';
+import { mensagemErro } from '../lib/erro';
 import { useContasPagar } from '../hooks/useContasPagar';
 import { useContasReceber } from '../hooks/useContasReceber';
 import type { Lancamento, ContaPagar, ContaReceber } from '../types';
@@ -17,28 +18,25 @@ interface Props {
   onClose: () => void;
 }
 
-export default function VincularErpModal({ lancamento, contaId, onClose }: Props) {
+export default function VincularContaModal({ lancamento, contaId, onClose }: Props) {
   const [selecionado, setSelecionado] = useState<string>('');
   const isPagar = lancamento.tipo === 'DEBITO';
 
-  const { data: pagarData } = useContasPagar(1, 100);
-  const { data: receberData } = useContasReceber(1, 100);
-  const { mutate: vincular, isPending } = useVincularErp(contaId);
+  const pagar = useContasPagar(1, 100, 'ABERTA');
+  const receber = useContasReceber(1, 100, 'ABERTA');
+  const { mutate: vincular, isPending, error } = useVincularConta(contaId);
 
-  const contasPagar = (pagarData?.data ?? []).filter(
-    (c) => c.status === 'ABERTA',
-  ) as ContaPagar[];
+  const { isLoading, isError } = isPagar ? pagar : receber;
+  const opcoes: (ContaPagar | ContaReceber)[] = (isPagar ? pagar : receber).data?.data ?? [];
 
-  const contasReceber = (receberData?.data ?? []).filter(
-    (c) => c.status === 'ABERTA',
-  ) as ContaReceber[];
-
-  const opcoes = isPagar ? contasPagar : contasReceber;
+  const contaSelecionada = opcoes.find((c) => c.id === selecionado);
+  const valorDiferente =
+    !!contaSelecionada && Number(contaSelecionada.valor) !== Number(lancamento.valor);
 
   function handleVincular() {
     if (!selecionado) return;
     vincular(
-      { extratoId: lancamento.id, contaErpId: selecionado, tipo: isPagar ? 'PAGAR' : 'RECEBER' },
+      { lancamentoId: lancamento.id, contaErpId: selecionado },
       { onSuccess: onClose },
     );
   }
@@ -48,7 +46,7 @@ export default function VincularErpModal({ lancamento, contaId, onClose }: Props
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg mx-4">
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
           <div>
-            <h3 className="text-base font-semibold text-gray-800">Vincular ao ERP</h3>
+            <h3 className="text-base font-semibold text-gray-800">Vincular conta</h3>
             <p className="text-xs text-gray-500 mt-0.5">
               {lancamento.descricao ?? lancamento.idExterno} — {brl(lancamento.valor)} em {fmtDate(lancamento.data)}
             </p>
@@ -65,18 +63,23 @@ export default function VincularErpModal({ lancamento, contaId, onClose }: Props
             {isPagar ? 'Débito → Contas a Pagar' : 'Crédito → Contas a Receber'}
           </div>
 
-          {opcoes.length === 0 ? (
+          {isLoading ? (
+            <p className="text-center py-8 text-gray-400 text-sm">Carregando contas...</p>
+          ) : isError ? (
+            <p className="text-center py-8 text-red-500 text-sm">
+              Erro ao carregar as contas. Tente novamente.
+            </p>
+          ) : opcoes.length === 0 ? (
             <p className="text-center py-8 text-gray-400 text-sm">
               Nenhuma conta {isPagar ? 'a pagar' : 'a receber'} aberta encontrada.
             </p>
           ) : (
             <div className="space-y-2 max-h-72 overflow-y-auto">
               {opcoes.map((c) => {
-                const isPagarItem = 'fornecedor' in c;
-                const label = isPagarItem
+                const label = isPagar
                   ? (c as ContaPagar).fornecedor
                   : (c as ContaReceber).cliente;
-                const data = isPagarItem
+                const data = isPagar
                   ? (c as ContaPagar).dataVencimento
                   : (c as ContaReceber).dataRecebimento;
 
@@ -109,6 +112,19 @@ export default function VincularErpModal({ lancamento, contaId, onClose }: Props
                   </label>
                 );
               })}
+            </div>
+          )}
+
+          {valorDiferente && (
+            <div className="bg-yellow-50 border border-yellow-200 text-yellow-700 rounded-lg p-3 text-xs">
+              O valor da conta ({brl(contaSelecionada.valor)}) é diferente do lançamento (
+              {brl(lancamento.valor)}). A conta será baixada por inteiro.
+            </div>
+          )}
+
+          {error && (
+            <div className="bg-red-50 border border-red-200 text-red-600 rounded-lg p-3 text-sm">
+              {mensagemErro(error, 'Erro ao vincular a conta.')}
             </div>
           )}
 

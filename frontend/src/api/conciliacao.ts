@@ -52,8 +52,13 @@ export const conciliacaoApi = {
       .post<ResultadoAutomatica>(`/conciliacao/automatica/${contaId}/confirmar`, { matches })
       .then((r) => r.data),
 
-  vincularErp: (extratoId: string, contaErpId: string, tipo: 'PAGAR' | 'RECEBER') =>
+  vincularConta: (contaId: string, lancamentoExtratoId: string, contaErpId: string) =>
     api
-      .post(`/conciliacoes/${extratoId}/vincular`, { contaErpId, tipo })
+      .post(`/conciliacao/manual/${contaId}/vincular`, { lancamentoExtratoId, contaErpId })
+      .then((r) => r.data),
+
+  estornar: (conciliacaoId: string) =>
+    api
+      .delete<{ contaReaberta: boolean }>(`/conciliacao/estornar/${conciliacaoId}`)
       .then((r) => r.data),
 };
