@@ -128,13 +128,22 @@ export class DashboardService {
 
   async resumoPorEmpresa(empresaId: string): Promise<ResumoEmpresa> {
     const [resultado] = await this.dataSource.query(
+      // Movimentos somados por conta antes do JOIN, para não repetir o saldo a cada lançamento
       `SELECT
-        COUNT(DISTINCT cb.id) as total_contas,
+        COUNT(cb.id) as total_contas,
         COALESCE(SUM(cb.saldo_atual), 0) as saldo_total,
-        COALESCE(SUM(CASE WHEN el.tipo = 'CREDITO' THEN el.valor ELSE 0 END), 0) as total_entradas,
-        COALESCE(SUM(CASE WHEN el.tipo = 'DEBITO' THEN el.valor ELSE 0 END), 0) as total_saidas
+        COALESCE(SUM(mov.entradas), 0) as total_entradas,
+        COALESCE(SUM(mov.saidas), 0) as total_saidas
       FROM conta_bancaria cb
-      LEFT JOIN extrato_lancamento el ON el.conta_id = cb.id AND el.empresa_id = cb.empresa_id
+      LEFT JOIN (
+        SELECT
+          conta_id,
+          SUM(CASE WHEN tipo = 'CREDITO' THEN valor ELSE 0 END) as entradas,
+          SUM(CASE WHEN tipo = 'DEBITO' THEN valor ELSE 0 END) as saidas
+        FROM extrato_lancamento
+        WHERE empresa_id = $1
+        GROUP BY conta_id
+      ) mov ON mov.conta_id = cb.id
       WHERE cb.empresa_id = $1 AND cb.ativo = true`,
       [empresaId],
     );
@@ -152,12 +161,19 @@ export class DashboardService {
     const resultados = await this.dataSource.query(
       `SELECT
         cb.empresa_id,
-        COUNT(DISTINCT cb.id) as total_contas,
+        COUNT(cb.id) as total_contas,
         COALESCE(SUM(cb.saldo_atual), 0) as saldo_total,
-        COALESCE(SUM(CASE WHEN el.tipo = 'CREDITO' THEN el.valor ELSE 0 END), 0) as total_entradas,
-        COALESCE(SUM(CASE WHEN el.tipo = 'DEBITO' THEN el.valor ELSE 0 END), 0) as total_saidas
+        COALESCE(SUM(mov.entradas), 0) as total_entradas,
+        COALESCE(SUM(mov.saidas), 0) as total_saidas
       FROM conta_bancaria cb
-      LEFT JOIN extrato_lancamento el ON el.conta_id = cb.id
+      LEFT JOIN (
+        SELECT
+          conta_id,
+          SUM(CASE WHEN tipo = 'CREDITO' THEN valor ELSE 0 END) as entradas,
+          SUM(CASE WHEN tipo = 'DEBITO' THEN valor ELSE 0 END) as saidas
+        FROM extrato_lancamento
+        GROUP BY conta_id
+      ) mov ON mov.conta_id = cb.id
       WHERE cb.ativo = true
       GROUP BY cb.empresa_id`,
     );
