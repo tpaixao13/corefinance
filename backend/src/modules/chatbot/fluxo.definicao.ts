@@ -1,7 +1,23 @@
 import { BadRequestException } from '@nestjs/common';
 
-export const TIPOS_NO = ['inicio', 'mensagem', 'menu', 'horario', 'transferir', 'encerrar'] as const;
+export const TIPOS_NO = [
+  'inicio',
+  'mensagem',
+  'menu',
+  'pergunta',
+  'condicao',
+  'horario',
+  'feriado',
+  'atraso',
+  'etiqueta',
+  'nota',
+  'transferir',
+  'encerrar',
+] as const;
 export type TipoNo = (typeof TIPOS_NO)[number];
+
+export const OPERADORES = ['contem', 'igual', 'preenchida'] as const;
+export type Operador = (typeof OPERADORES)[number];
 
 export interface OpcaoMenu {
   id: string;
@@ -22,6 +38,19 @@ export interface NoFluxo {
   fim: string;
   /** transferir: id do time no Chatwoot */
   timeId: number | null;
+  /** menu e pergunta: minutos sem resposta até o lembrete; 0 = espera sem limite */
+  esperaMin: number;
+  /** pergunta: onde guardar a resposta. condicao: qual resposta comparar */
+  variavel: string;
+  /** condicao */
+  operador: Operador;
+  valor: string;
+  /** feriado: AAAA-MM-DD */
+  datas: string[];
+  /** atraso */
+  segundos: number;
+  /** etiqueta */
+  etiquetas: string[];
 }
 
 export interface LigacaoFluxo {
@@ -39,7 +68,13 @@ const NOME_TIPO: Record<TipoNo, string> = {
   inicio: 'Início',
   mensagem: 'Mensagem',
   menu: 'Menu',
+  pergunta: 'Pergunta',
+  condicao: 'Condição',
   horario: 'Horário',
+  feriado: 'Feriado',
+  atraso: 'Atraso',
+  etiqueta: 'Etiqueta',
+  nota: 'Anotação interna',
   transferir: 'Transferir',
   encerrar: 'Encerrar',
 };
@@ -47,18 +82,49 @@ const NOME_TIPO: Record<TipoNo, string> = {
 const MAX_NOS = 200;
 const MAX_OPCOES = 10;
 const MAX_TEXTO = 2000;
+const MAX_DATAS = 60;
+const MAX_ETIQUETAS = 10;
+const MAX_ESPERA_MIN = 24 * 60;
+const MAX_ATRASO_SEG = 10;
+const VARIAVEL = /^[a-z][a-z0-9_]{0,29}$/;
+const DATA = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const ETIQUETA = /^[\p{L}\p{N}_-]+$/u;
+
+export const SEM_RESPOSTA = 'sem_resposta';
+
+const NOME_SAIDA: Record<string, string> = {
+  proximo: 'a saída',
+  dentro: '"Dentro do horário"',
+  fora: '"Fora do horário"',
+  sim: '"Sim"',
+  nao: '"Não"',
+  feriado: '"É feriado"',
+  normal: '"Não é feriado"',
+  [SEM_RESPOSTA]: '"Sem resposta"',
+};
+
 const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Saídas de cada bloco. Transferir e Encerrar terminam o fluxo. */
 export function saidasDo(no: NoFluxo): string[] {
+  const semResposta = no.esperaMin > 0 ? [SEM_RESPOSTA] : [];
   switch (no.tipo) {
     case 'inicio':
     case 'mensagem':
+    case 'atraso':
+    case 'etiqueta':
+    case 'nota':
       return ['proximo'];
+    case 'pergunta':
+      return ['proximo', ...semResposta];
     case 'menu':
-      return no.opcoes.map((o) => o.id);
+      return [...no.opcoes.map((o) => o.id), ...semResposta];
+    case 'condicao':
+      return ['sim', 'nao'];
     case 'horario':
       return ['dentro', 'fora'];
+    case 'feriado':
+      return ['feriado', 'normal'];
     default:
       return [];
   }
@@ -88,6 +154,13 @@ function str(v: unknown, max: number, oque: string): string {
   if (typeof v !== 'string') falha(`${oque} deve ser texto`);
   if (v.length > max) falha(`${oque} passa de ${max} caracteres`);
   return v;
+}
+
+function inteiro(v: unknown, max: number, oque: string): number {
+  if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > max) {
+    falha(`${oque} deve ser um número de 0 a ${max}`);
+  }
+  return v as number;
 }
 
 function num(v: unknown, oque: string): number {
@@ -123,6 +196,13 @@ export function normalizarDefinicao(entrada: unknown): DefinicaoFluxo {
       inicio: str(n.inicio ?? '', 5, 'hora de início'),
       fim: str(n.fim ?? '', 5, 'hora de fim'),
       timeId: timeId as number | null,
+      esperaMin: inteiro(n.esperaMin ?? 0, MAX_ESPERA_MIN, 'tempo de espera'),
+      variavel: str(n.variavel ?? '', 30, 'nome da resposta'),
+      operador: OPERADORES.includes(n.operador as Operador) ? (n.operador as Operador) : 'contem',
+      valor: str(n.valor ?? '', 200, 'valor'),
+      datas: lista(n.datas ?? [], MAX_DATAS, 'datas').map((d) => str(d, 10, 'data')),
+      segundos: inteiro(n.segundos ?? 0, MAX_ATRASO_SEG, 'atraso'),
+      etiquetas: lista(n.etiquetas ?? [], MAX_ETIQUETAS, 'etiquetas').map((e) => str(e, 50, 'etiqueta').trim()),
     };
   });
 
@@ -175,12 +255,14 @@ export function problemasParaPublicar(def: DefinicaoFluxo): string[] {
     }
   }
 
+  const variaveis = new Set(['nome', ...def.nos.filter((n) => n.tipo === 'pergunta').map((n) => n.variavel)]);
+
   for (const no of def.nos) {
     if (!alcancados.has(no.id)) {
       problemas.push(`${nome(no)}: nenhum caminho chega até este bloco. Ligue-o ou apague-o.`);
       continue;
     }
-    if ((no.tipo === 'mensagem' || no.tipo === 'menu') && !no.texto.trim()) {
+    if (['mensagem', 'menu', 'pergunta', 'nota'].includes(no.tipo) && !no.texto.trim()) {
       problemas.push(`${nome(no)}: escreva o texto.`);
     }
     if (no.tipo === 'menu') {
@@ -189,6 +271,31 @@ export function problemasParaPublicar(def: DefinicaoFluxo): string[] {
       if (titulos.some((t) => !t)) problemas.push(`${nome(no)}: há uma opção sem nome.`);
       if (new Set(titulos).size !== titulos.length) {
         problemas.push(`${nome(no)}: há opções repetidas.`);
+      }
+    }
+    if (no.tipo === 'pergunta' && (!VARIAVEL.test(no.variavel) || no.variavel === 'nome')) {
+      problemas.push(
+        `${nome(no)}: em "Guardar resposta como", use letras minúsculas, números ou _ (e não use "nome").`,
+      );
+    }
+    if (no.tipo === 'condicao') {
+      if (!variaveis.has(no.variavel)) {
+        problemas.push(`${nome(no)}: escolha qual resposta comparar.`);
+      }
+      if (no.operador !== 'preenchida' && !simplificar(no.valor)) {
+        problemas.push(`${nome(no)}: escreva o texto a comparar.`);
+      }
+    }
+    if (no.tipo === 'feriado' && (!no.datas.length || no.datas.some((d) => !DATA.test(d)))) {
+      problemas.push(`${nome(no)}: adicione pelo menos uma data e confira se todas estão completas.`);
+    }
+    if (no.tipo === 'atraso' && no.segundos < 1) {
+      problemas.push(`${nome(no)}: escolha de 1 a ${MAX_ATRASO_SEG} segundos.`);
+    }
+    if (no.tipo === 'etiqueta') {
+      if (!no.etiquetas.length) problemas.push(`${nome(no)}: adicione pelo menos uma etiqueta.`);
+      if (no.etiquetas.some((e) => !ETIQUETA.test(e))) {
+        problemas.push(`${nome(no)}: etiquetas não podem ter espaços. Use hífen, como "importar-extrato".`);
       }
     }
     if (no.tipo === 'horario') {
@@ -200,13 +307,13 @@ export function problemasParaPublicar(def: DefinicaoFluxo): string[] {
     for (const saida of saidasDo(no)) {
       if (proximoNo(def, no.id, saida)) continue;
       const opcao = no.opcoes.find((o) => o.id === saida);
-      const rotulo = opcao ? `a opção "${opcao.titulo}"` : saida === 'proximo' ? 'a saída' : `"${saida}"`;
+      const rotulo = opcao ? `a opção "${opcao.titulo}"` : NOME_SAIDA[saida];
       problemas.push(`${nome(no)}: ligue ${rotulo} a outro bloco.`);
     }
   }
 
   if (temCicloSemMenu(def)) {
-    problemas.push('Há um caminho que volta para si mesmo sem passar por um Menu: o robô ficaria repetindo sem parar.');
+    problemas.push('Há um caminho que volta para si mesmo sem passar por um Menu ou uma Pergunta: o robô ficaria repetindo sem parar.');
   }
   return problemas;
 }
@@ -214,7 +321,7 @@ export function problemasParaPublicar(def: DefinicaoFluxo): string[] {
 function temCicloSemMenu(def: DefinicaoFluxo): boolean {
   const estado = new Map<string, 'aberto' | 'fechado'>();
   const visitar = (no: NoFluxo): boolean => {
-    if (no.tipo === 'menu') return false; // o menu espera o cliente
+    if (no.tipo === 'menu' || no.tipo === 'pergunta') return false; // esperam o cliente
     if (estado.get(no.id) === 'aberto') return true;
     if (estado.get(no.id) === 'fechado') return false;
     estado.set(no.id, 'aberto');
@@ -263,9 +370,35 @@ export function dentroDoHorario(no: NoFluxo, agora: Date): boolean {
   return no.dias.includes(DIAS_EN.indexOf(parte('weekday'))) && hora >= no.inicio && hora < no.fim;
 }
 
+export function ehFeriado(no: NoFluxo, agora: Date): boolean {
+  // en-CA formata como AAAA-MM-DD
+  return no.datas.includes(new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(agora));
+}
+
+export function condicaoAtendida(no: NoFluxo, resposta: string | undefined): boolean {
+  const r = simplificar(resposta ?? '');
+  if (no.operador === 'preenchida') return r !== '';
+  const v = simplificar(no.valor);
+  return no.operador === 'igual' ? r === v : r.includes(v);
+}
+
 /** Fluxo de exemplo usado ao criar um novo. */
 export function definicaoInicial(): DefinicaoFluxo {
-  const base = { texto: '', opcoes: [], dias: [], inicio: '', fim: '', timeId: null };
+  const base = {
+    texto: '',
+    opcoes: [],
+    dias: [],
+    inicio: '',
+    fim: '',
+    timeId: null,
+    esperaMin: 0,
+    variavel: '',
+    operador: 'contem' as const,
+    valor: '',
+    datas: [],
+    segundos: 0,
+    etiquetas: [],
+  };
   return {
     nos: [
       { ...base, id: 'inicio', tipo: 'inicio', x: 0, y: 120 },

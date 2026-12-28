@@ -17,12 +17,14 @@ import BlocoFluxo from '../components/fluxos/BlocoFluxo';
 import PainelBloco from '../components/fluxos/PainelBloco';
 import {
   MIME_BLOCO,
+  PALETA,
   TIPOS,
   TIPOS_DA_PALETA,
   ligacao,
   novoNo,
   paraDefinicao,
   paraTela,
+  saidasDoBloco,
   type NoTela,
 } from '../components/fluxos/modelo';
 import { useFluxo, usePublicarFluxo, useSalvarFluxo } from '../hooks/useFluxos';
@@ -30,14 +32,10 @@ import { mensagensErro } from '../lib/erro';
 import type { DadosNo, Fluxo, TipoNo } from '../types/fluxos';
 
 // Fora do componente: o React Flow recria os blocos se este objeto mudar
-const TIPOS_DE_BLOCO = {
-  inicio: BlocoFluxo,
-  mensagem: BlocoFluxo,
-  menu: BlocoFluxo,
-  horario: BlocoFluxo,
-  transferir: BlocoFluxo,
-  encerrar: BlocoFluxo,
-};
+const TIPOS_DE_BLOCO = Object.fromEntries(Object.keys(TIPOS).map((tipo) => [tipo, BlocoFluxo])) as Record<
+  TipoNo,
+  typeof BlocoFluxo
+>;
 
 type Aviso = { tipo: 'ok' | 'erro'; linhas: string[] };
 
@@ -68,6 +66,10 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
 
   const selecionados = nodes.filter((n) => n.selected);
   const selecionado = selecionados.length === 1 ? selecionados[0] : undefined;
+
+  const variaveis = [
+    ...new Set(nodes.filter((n) => n.type === 'pergunta' && n.data.variavel).map((n) => n.data.variavel)),
+  ];
 
   const conectar = useCallback(
     (c: Connection) =>
@@ -106,8 +108,10 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
 
   function mudar(id: string, dados: Partial<DadosNo>) {
     setNodes((atuais) => atuais.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...dados } } : n)));
-    if (dados.opcoes) {
-      const validas = new Set(dados.opcoes.map((o) => o.id));
+    // Remover um botão ou desligar a espera elimina a saída e a ligação que partia dela
+    const no = nodes.find((n) => n.id === id);
+    if (no && (dados.opcoes || dados.esperaMin !== undefined)) {
+      const validas = new Set(saidasDoBloco(no.type!, { ...no.data, ...dados }).map((s) => s.id));
       setEdges((atuais) => atuais.filter((e) => e.source !== id || validas.has(e.sourceHandle ?? '')));
     }
   }
@@ -195,30 +199,35 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
       )}
 
       <div className="flex flex-1 min-h-0 border border-gray-200 rounded-xl overflow-hidden bg-white">
-        <aside className="w-44 shrink-0 border-r border-gray-200 p-3 space-y-2 overflow-y-auto">
+        <aside className="w-52 shrink-0 border-r border-gray-200 p-3 space-y-2 overflow-y-auto">
           <p className="text-xs text-gray-500">Arraste para a tela ou clique</p>
-          {TIPOS_DA_PALETA.map((tipo) => {
-            const { nome: rotulo, descricao, icone: Icone, cor } = TIPOS[tipo];
-            return (
-              <button
-                key={tipo}
-                type="button"
-                draggable
-                title={descricao}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData(MIME_BLOCO, tipo);
-                  e.dataTransfer.effectAllowed = 'move';
-                }}
-                onClick={() => adicionarNoCentro(tipo)}
-                className="w-full flex items-center gap-2 border border-gray-200 rounded-lg p-2 text-sm text-gray-700 hover:bg-gray-50 cursor-grab"
-              >
-                <span className={`p-1 rounded text-white ${cor}`}>
-                  <Icone size={14} />
-                </span>
-                {rotulo}
-              </button>
-            );
-          })}
+          {PALETA.map((grupo) => (
+            <div key={grupo.titulo} className="space-y-1.5 pt-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{grupo.titulo}</p>
+              {grupo.tipos.map((tipo) => {
+                const { nome: rotulo, descricao, icone: Icone, cor } = TIPOS[tipo];
+                return (
+                  <button
+                    key={tipo}
+                    type="button"
+                    draggable
+                    title={descricao}
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData(MIME_BLOCO, tipo);
+                      e.dataTransfer.effectAllowed = 'move';
+                    }}
+                    onClick={() => adicionarNoCentro(tipo)}
+                    className="w-full flex items-center gap-2 border border-gray-200 rounded-lg p-1.5 text-left text-sm text-gray-700 hover:bg-gray-50 cursor-grab"
+                  >
+                    <span className={`p-1 rounded text-white ${cor}`}>
+                      <Icone size={14} />
+                    </span>
+                    {rotulo}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </aside>
 
         <div
@@ -241,6 +250,7 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
             isValidConnection={(c) => c.source !== c.target}
             deleteKeyCode={['Delete', 'Backspace']}
             forceColorMode="light"
+            minZoom={0.2}
             fitView
             fitViewOptions={{ padding: '10%', maxZoom: 1 }}
           >
@@ -254,6 +264,7 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
             <PainelBloco
               key={selecionado.id}
               no={selecionado}
+              variaveis={variaveis}
               onMudar={(dados) => mudar(selecionado.id, dados)}
               onExcluir={() => excluir(selecionado.id)}
             />

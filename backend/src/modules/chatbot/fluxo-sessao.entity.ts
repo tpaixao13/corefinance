@@ -32,6 +32,18 @@ export class FluxoSessao {
   @Column({ name: 'nome_contato', type: 'varchar', length: 200, nullable: true })
   nomeContato: string | null;
 
+  /** Respostas do cliente aos blocos Pergunta */
+  @Column({ type: 'jsonb', default: {} })
+  variaveis: Record<string, string>;
+
+  /** Quando a espera pela resposta do cliente termina; nulo = espera sem limite */
+  @Column({ name: 'espera_ate', type: 'timestamptz', nullable: true })
+  esperaAte: Date | null;
+
+  /** O lembrete de inatividade já foi enviado nesta espera */
+  @Column({ default: false })
+  lembrado: boolean;
+
   /** Últimas mensagens processadas, para ignorar reenvios do webhook */
   @Column({ type: 'jsonb', default: [] })
   eventos: string[];

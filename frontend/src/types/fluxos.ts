@@ -1,5 +1,19 @@
 // Mesmo formato de backend/src/modules/chatbot/fluxo.definicao.ts
-export type TipoNo = 'inicio' | 'mensagem' | 'menu' | 'horario' | 'transferir' | 'encerrar';
+export type TipoNo =
+  | 'inicio'
+  | 'mensagem'
+  | 'menu'
+  | 'pergunta'
+  | 'condicao'
+  | 'horario'
+  | 'feriado'
+  | 'atraso'
+  | 'etiqueta'
+  | 'nota'
+  | 'transferir'
+  | 'encerrar';
+
+export type Operador = 'contem' | 'igual' | 'preenchida';
 
 export interface OpcaoMenu {
   id: string;
@@ -13,6 +27,13 @@ export interface DadosNo {
   inicio: string;
   fim: string;
   timeId: number | null;
+  esperaMin: number;
+  variavel: string;
+  operador: Operador;
+  valor: string;
+  datas: string[];
+  segundos: number;
+  etiquetas: string[];
 }
 
 export interface NoFluxo extends DadosNo {

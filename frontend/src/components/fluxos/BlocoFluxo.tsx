@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { DIAS, TIPOS, type NoTela } from './modelo';
+import type { DadosNo, TipoNo } from '../../types/fluxos';
+import { DIAS, TIPOS, saidasDoBloco, type NoTela } from './modelo';
 
 const PONTO = { width: 12, height: 12 };
 
@@ -13,39 +14,45 @@ function Saida({ id, rotulo }: { id: string; rotulo: string }) {
   );
 }
 
+function resumoDoBloco(tipo: TipoNo, d: DadosNo): string {
+  switch (tipo) {
+    case 'inicio':
+      return 'O cliente mandou a primeira mensagem';
+    case 'horario':
+      return `${d.dias.map((x) => DIAS[x]).join(', ') || 'Nenhum dia'} · ${d.inicio || '--:--'} às ${d.fim || '--:--'}`;
+    case 'feriado':
+      return d.datas.length ? `${d.datas.length} data${d.datas.length > 1 ? 's' : ''}` : '';
+    case 'atraso':
+      return `${d.segundos} segundo${d.segundos === 1 ? '' : 's'}`;
+    case 'etiqueta':
+      return d.etiquetas.join(', ');
+    case 'condicao':
+      if (!d.variavel) return '';
+      return d.operador === 'preenchida'
+        ? `"${d.variavel}" foi respondida?`
+        : `"${d.variavel}" ${d.operador === 'igual' ? 'é igual a' : 'contém'} "${d.valor}"?`;
+    default:
+      return d.texto;
+  }
+}
+
 export default function BlocoFluxo({ id, type, data, selected }: NodeProps<NoTela>) {
   const info = TIPOS[type];
   const Icone = info.icone;
   const atualizarPontos = useUpdateNodeInternals();
-  const idsOpcoes = data.opcoes.map((o) => o.id).join();
+  const saidas = saidasDoBloco(type, data);
+  const idsSaidas = saidas.map((s) => s.id).join();
 
-  // Os pontos de ligação mudam de lugar quando as opções do menu mudam. Na abertura não é preciso:
+  // Os pontos de ligação mudam de lugar quando as saídas mudam. Na abertura não é preciso:
   // medir um bloco de cada vez faria a tela enquadrar só o primeiro.
-  const idsMedidos = useRef(idsOpcoes);
+  const idsMedidos = useRef(idsSaidas);
   useEffect(() => {
-    if (idsMedidos.current === idsOpcoes) return;
-    idsMedidos.current = idsOpcoes;
+    if (idsMedidos.current === idsSaidas) return;
+    idsMedidos.current = idsSaidas;
     atualizarPontos(id);
-  }, [id, idsOpcoes, atualizarPontos]);
+  }, [id, idsSaidas, atualizarPontos]);
 
-  const saidas =
-    type === 'menu'
-      ? data.opcoes.map((o) => ({ id: o.id, rotulo: o.titulo || '(sem nome)' }))
-      : type === 'horario'
-        ? [
-            { id: 'dentro', rotulo: 'Dentro do horário' },
-            { id: 'fora', rotulo: 'Fora do horário' },
-          ]
-        : type === 'inicio' || type === 'mensagem'
-          ? [{ id: 'proximo', rotulo: 'Próximo' }]
-          : [];
-
-  const resumo =
-    type === 'inicio'
-      ? 'O cliente mandou a primeira mensagem'
-      : type === 'horario'
-        ? `${data.dias.map((d) => DIAS[d]).join(', ') || 'Nenhum dia'} · ${data.inicio || '--:--'} às ${data.fim || '--:--'}`
-        : data.texto;
+  const resumo = resumoDoBloco(type, data);
 
   return (
     <div
@@ -60,11 +67,12 @@ export default function BlocoFluxo({ id, type, data, selected }: NodeProps<NoTel
         {type === 'transferir' && data.timeId && (
           <span className="ml-auto font-normal">Time {data.timeId}</span>
         )}
+        {data.esperaMin > 0 && <span className="ml-auto font-normal">{data.esperaMin} min</span>}
       </div>
       <p className="px-3 py-2 text-xs text-gray-700 whitespace-pre-wrap break-words line-clamp-4">
         {resumo || (
           <span className="italic text-gray-400">
-            {type === 'transferir' || type === 'encerrar' ? 'Sem mensagem' : 'Escreva o texto'}
+            {type === 'transferir' || type === 'encerrar' ? 'Sem mensagem' : 'Clique para preencher'}
           </span>
         )}
       </p>

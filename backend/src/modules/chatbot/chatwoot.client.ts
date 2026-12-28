@@ -50,6 +50,22 @@ export class ChatwootClient {
     return msg.id == null ? null : String(msg.id as number);
   }
 
+  /** Mensagem que só os atendentes veem. */
+  async enviarNota(conversa: ConversaRef, texto: string): Promise<void> {
+    await this.chamar('POST', conversa, '/messages', {
+      content: texto,
+      message_type: 'outgoing',
+      private: true,
+    });
+  }
+
+  /** A API troca a lista inteira de etiquetas, então as atuais são mantidas na nova lista. */
+  async adicionarEtiquetas(conversa: ConversaRef, etiquetas: string[]): Promise<void> {
+    const atuais = (await this.chamar('GET', conversa, '/labels')).payload;
+    const labels = [...new Set([...(Array.isArray(atuais) ? (atuais as string[]) : []), ...etiquetas])];
+    await this.chamar('POST', conversa, '/labels', { labels });
+  }
+
   async atribuirTime(conversa: ConversaRef, timeId: number): Promise<void> {
     await this.chamar('POST', conversa, '/assignments', { team_id: timeId });
   }
