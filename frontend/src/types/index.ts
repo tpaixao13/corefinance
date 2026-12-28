@@ -265,7 +265,10 @@ export type AcaoAuditoria =
   | 'EXCLUSAO_LANCAMENTO'
   | 'EXCLUSAO_CONTA_PAGAR'
   | 'EXCLUSAO_CONTA_RECEBER'
-  | 'EXCLUSAO_OS';
+  | 'EXCLUSAO_OS'
+  | 'PUBLICACAO_FLUXO'
+  | 'DESATIVACAO_FLUXO'
+  | 'EXCLUSAO_FLUXO';
 
 export interface AuditoriaLog {
   id: string;

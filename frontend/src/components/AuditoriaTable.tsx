@@ -32,6 +32,9 @@ const ACAO_LABEL: Record<AcaoAuditoria, string> = {
   EXCLUSAO_CONTA_PAGAR: 'Exclusão de Conta a Pagar',
   EXCLUSAO_CONTA_RECEBER: 'Exclusão de Conta a Receber',
   EXCLUSAO_OS: 'Exclusão de OS',
+  PUBLICACAO_FLUXO: 'Publicação de Fluxo de Atendimento',
+  DESATIVACAO_FLUXO: 'Desativação de Fluxo de Atendimento',
+  EXCLUSAO_FLUXO: 'Exclusão de Fluxo de Atendimento',
 };
 
 const ACAO_COR: Record<AcaoAuditoria, string> = {
@@ -66,6 +69,9 @@ const ACAO_COR: Record<AcaoAuditoria, string> = {
   EXCLUSAO_CONTA_PAGAR: 'bg-red-100 text-red-700',
   EXCLUSAO_CONTA_RECEBER: 'bg-red-100 text-red-700',
   EXCLUSAO_OS: 'bg-red-100 text-red-700',
+  PUBLICACAO_FLUXO: 'bg-green-100 text-green-700',
+  DESATIVACAO_FLUXO: 'bg-gray-100 text-gray-500',
+  EXCLUSAO_FLUXO: 'bg-red-100 text-red-700',
 };
 
 function formatarData(iso: string) {

@@ -15,6 +15,7 @@ import {
   Shield,
   ShieldCheck,
   BarChart2,
+  Bot,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -167,6 +168,12 @@ export const menuGroups: MenuGroup[] = [
         label: 'Relatórios (Admin)',
         path: '/relatorios',
         icon: BarChart2,
+        roles: ['SUPER_ADMIN'],
+      },
+      {
+        label: 'Fluxos de Atendimento',
+        path: '/fluxos',
+        icon: Bot,
         roles: ['SUPER_ADMIN'],
       },
     ],

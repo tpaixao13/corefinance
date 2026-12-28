@@ -26,6 +26,8 @@ const ResetSenha = lazy(() => import('../pages/ResetSenha'));
 const OrdensServico = lazy(() => import('../pages/OrdensServico'));
 const OrdemServicoView = lazy(() => import('../pages/OrdemServicoView'));
 const Clientes = lazy(() => import('../pages/Clientes'));
+const Fluxos = lazy(() => import('../pages/Fluxos'));
+const FluxoEditor = lazy(() => import('../pages/FluxoEditor'));
 
 function PrivateRoute() {
   const { isAuthenticated } = useAuth();
@@ -81,6 +83,8 @@ export default function AppRoutes() {
               <Route path="/ordens-servico" element={<OrdensServico />} />
               <Route path="/ordens-servico/:id" element={<OrdemServicoView />} />
               <Route path="/clientes" element={<Clientes />} />
+              <Route path="/fluxos" element={<Fluxos />} />
+              <Route path="/fluxos/:id" element={<FluxoEditor />} />
             </Route>
           </Route>
 

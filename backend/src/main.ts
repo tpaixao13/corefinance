@@ -30,7 +30,9 @@ function validateEnv() {
 async function bootstrap() {
   validateEnv();
 
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    rawBody: true, // necessário para conferir a assinatura do webhook do Chatwoot
+  });
 
   app.setGlobalPrefix('api/v1');
 

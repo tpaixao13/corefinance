@@ -16,6 +16,7 @@ import { EnderecosModule } from './modules/enderecos/enderecos.module';
 import { RelatoriosModule } from './modules/relatorios/relatorios.module';
 import { OrdensServicoModule } from './modules/ordens-servico/ordens-servico.module';
 import { ClientesModule } from './modules/clientes/clientes.module';
+import { ChatbotModule } from './modules/chatbot/chatbot.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { ClientesModule } from './modules/clientes/clientes.module';
     RelatoriosModule,
     OrdensServicoModule,
     ClientesModule,
+    ChatbotModule,
   ],
 })
 export class AppModule {}

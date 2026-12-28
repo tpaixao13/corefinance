@@ -38,6 +38,9 @@ const ACOES: { value: AcaoAuditoria | ''; label: string }[] = [
   { value: 'EXCLUSAO_CONTA_PAGAR', label: 'Exclusão de Conta a Pagar' },
   { value: 'EXCLUSAO_CONTA_RECEBER', label: 'Exclusão de Conta a Receber' },
   { value: 'EXCLUSAO_OS', label: 'Exclusão de OS' },
+  { value: 'PUBLICACAO_FLUXO', label: 'Publicação de Fluxo de Atendimento' },
+  { value: 'DESATIVACAO_FLUXO', label: 'Desativação de Fluxo de Atendimento' },
+  { value: 'EXCLUSAO_FLUXO', label: 'Exclusão de Fluxo de Atendimento' },
 ];
 
 const LIMIT = 50;
