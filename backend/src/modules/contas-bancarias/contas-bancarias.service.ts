@@ -166,14 +166,14 @@ export class ContasBancariasService {
     return { ...conta, ativo: true };
   }
 
-  async recalcularSaldo(contaId: string): Promise<{ saldoCalculado: number; diferenca: number }> {
+  async recalcularSaldo(contaId: string, empresaId?: string): Promise<{ saldoCalculado: number; diferenca: number }> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
 
     try {
       const conta = await queryRunner.manager.findOne(ContaBancaria, {
-        where: { id: contaId },
+        where: { id: contaId, ...(empresaId ? { empresaId } : {}) },
         lock: { mode: 'pessimistic_write' },
       });
 

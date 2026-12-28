@@ -105,7 +105,11 @@ export class ContasBancariasController {
 
   @Patch(':id/recalcular-saldo')
   @Roles(Role.SUPER_ADMIN, Role.ADMIN_EMPRESA)
-  recalcularSaldo(@Param('id', ParseUUIDPipe) id: string) {
-    return this.contasService.recalcularSaldo(id);
+  recalcularSaldo(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: { role: Role; empresaId: string },
+  ) {
+    const empresaId = user.role === Role.SUPER_ADMIN ? undefined : user.empresaId;
+    return this.contasService.recalcularSaldo(id, empresaId);
   }
 }
