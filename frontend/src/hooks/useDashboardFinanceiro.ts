@@ -19,8 +19,8 @@ export function useDashboardFinanceiro(
   });
 
   const resumoEmpresa = useQuery({
-    queryKey: ['dashboard', 'empresa', empresaAtivaId],
-    queryFn: dashboardApi.resumoEmpresa,
+    queryKey: ['dashboard', 'empresa', empresaAtivaId, periodo.dataInicio, periodo.dataFim],
+    queryFn: () => dashboardApi.resumoEmpresa(periodo.dataInicio, periodo.dataFim),
     enabled: isAuthenticated && hasEmpresa,
   });
 

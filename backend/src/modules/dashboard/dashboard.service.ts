@@ -126,7 +126,12 @@ export class DashboardService {
     };
   }
 
-  async resumoPorEmpresa(empresaId: string): Promise<ResumoEmpresa> {
+  /** O período filtra só entradas e saídas; o saldo é sempre o atual. */
+  async resumoPorEmpresa(
+    empresaId: string,
+    dataInicio?: string,
+    dataFim?: string,
+  ): Promise<ResumoEmpresa> {
     const [resultado] = await this.dataSource.query(
       // Movimentos somados por conta antes do JOIN, para não repetir o saldo a cada lançamento
       `SELECT
@@ -142,10 +147,12 @@ export class DashboardService {
           SUM(CASE WHEN tipo = 'DEBITO' THEN valor ELSE 0 END) as saidas
         FROM extrato_lancamento
         WHERE empresa_id = $1
+          AND ($2::date IS NULL OR data >= $2::date)
+          AND ($3::date IS NULL OR data <= $3::date)
         GROUP BY conta_id
       ) mov ON mov.conta_id = cb.id
       WHERE cb.empresa_id = $1 AND cb.ativo = true`,
-      [empresaId],
+      [empresaId, dataInicio || null, dataFim || null],
     );
 
     return {

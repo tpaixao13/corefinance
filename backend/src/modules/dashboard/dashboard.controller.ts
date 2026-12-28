@@ -50,8 +50,14 @@ export class DashboardController {
   resumoEmpresa(
     @CurrentUser() user: { role: Role; empresaId: string },
     @Headers('x-empresa-id') header: string,
+    @Query('dataInicio') dataInicio?: string,
+    @Query('dataFim') dataFim?: string,
   ) {
-    return this.dashboardService.resumoPorEmpresa(this.resolveEmpresaId(user, header));
+    return this.dashboardService.resumoPorEmpresa(
+      this.resolveEmpresaId(user, header),
+      dataInicio,
+      dataFim,
+    );
   }
 
   @Get('empresas')

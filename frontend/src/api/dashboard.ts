@@ -9,8 +9,10 @@ export const dashboardApi = {
       })
       .then((r) => r.data),
 
-  resumoEmpresa: () =>
-    api.get<ResumoEmpresa>('/dashboard/empresa').then((r) => r.data),
+  resumoEmpresa: (dataInicio?: string, dataFim?: string) =>
+    api
+      .get<ResumoEmpresa>('/dashboard/empresa', { params: { dataInicio, dataFim } })
+      .then((r) => r.data),
 
   resumoTodasEmpresas: () =>
     api.get<ResumoEmpresa[]>('/dashboard/empresas').then((r) => r.data),
