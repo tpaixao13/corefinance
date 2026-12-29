@@ -1,4 +1,4 @@
-import { Plus, Trash2 } from 'lucide-react';
+import { Copy, Plus, Trash2 } from 'lucide-react';
 import type { DadosNo, Operador, TipoNo } from '../../types/fluxos';
 import { DIAS, TIPOS, novoId, type NoTela } from './modelo';
 
@@ -24,10 +24,11 @@ interface Props {
   /** Nomes das respostas guardadas pelos blocos Pergunta do fluxo */
   variaveis: string[];
   onMudar: (dados: Partial<DadosNo>) => void;
+  onDuplicar: () => void;
   onExcluir: () => void;
 }
 
-export default function PainelBloco({ no, variaveis, onMudar, onExcluir }: Props) {
+export default function PainelBloco({ no, variaveis, onMudar, onDuplicar, onExcluir }: Props) {
   const { type, data } = no;
   const info = TIPOS[type!];
 
@@ -328,13 +329,22 @@ export default function PainelBloco({ no, variaveis, onMudar, onExcluir }: Props
       )}
 
       {type !== 'inicio' && (
-        <button
-          type="button"
-          onClick={onExcluir}
-          className="flex items-center gap-1.5 text-xs font-medium text-red-600 hover:underline"
-        >
-          <Trash2 size={13} /> Apagar bloco
-        </button>
+        <div className="flex items-center gap-4 border-t border-gray-100 pt-3">
+          <button
+            type="button"
+            onClick={onDuplicar}
+            className="flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline"
+          >
+            <Copy size={13} /> Duplicar bloco
+          </button>
+          <button
+            type="button"
+            onClick={onExcluir}
+            className="flex items-center gap-1.5 text-xs font-medium text-red-600 hover:underline"
+          >
+            <Trash2 size={13} /> Apagar bloco
+          </button>
+        </div>
       )}
     </div>
   );

@@ -119,6 +119,44 @@ export function novoNo(tipo: TipoNo, position: { x: number; y: number }): NoTela
   return { id: novoId(tipo), type: tipo, position, data: { ...data } };
 }
 
+/**
+ * Copia blocos com ids novos, deslocados para não cobrir os originais. As ligações entre os
+ * blocos copiados vão junto; as que saem do grupo ficam só no original. O Início não é copiado.
+ */
+export function copiarBlocos(
+  originais: NoTela[],
+  ligacoes: Edge[],
+  desloca: number,
+): { nodes: NoTela[]; edges: Edge[] } {
+  const idNovo = new Map<string, string>(); // blocos e opções de menu
+  const nodes = originais
+    .filter((n) => n.type !== 'inicio')
+    .map((n) => {
+      const id = novoId(n.type!);
+      idNovo.set(n.id, id);
+      const opcoes = n.data.opcoes.map((o) => {
+        const opId = novoId('op');
+        idNovo.set(o.id, opId);
+        return { ...o, id: opId };
+      });
+      return {
+        id,
+        type: n.type,
+        position: { x: n.position.x + desloca, y: n.position.y + desloca },
+        data: { ...n.data, opcoes },
+        selected: true,
+      };
+    });
+  const edges = ligacoes.flatMap((e) => {
+    const de = idNovo.get(e.source);
+    const para = idNovo.get(e.target);
+    if (!de || !para) return [];
+    const saida = e.sourceHandle ?? 'proximo';
+    return [ligacao(de, idNovo.get(saida) ?? saida, para)];
+  });
+  return { nodes, edges };
+}
+
 export function paraTela(def: DefinicaoFluxo): { nodes: NoTela[]; edges: Edge[] } {
   return {
     nodes: def.nos.map(({ id, tipo, x, y, ...dados }) => ({

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Rocket, Save } from 'lucide-react';
+import { ArrowLeft, Copy, Rocket, Save } from 'lucide-react';
 import {
   Background,
   Controls,
@@ -20,6 +20,7 @@ import {
   PALETA,
   TIPOS,
   TIPOS_DA_PALETA,
+  copiarBlocos,
   ligacao,
   novoNo,
   paraDefinicao,
@@ -37,6 +38,9 @@ const TIPOS_DE_BLOCO = Object.fromEntries(Object.keys(TIPOS).map((tipo) => [tipo
   typeof BlocoFluxo
 >;
 
+const DESLOCAMENTO_DA_COPIA = 40;
+
+type Copiado = { nodes: NoTela[]; edges: Edge[]; vezes: number };
 type Aviso = { tipo: 'ok' | 'erro'; linhas: string[] };
 
 function Editor({ fluxo }: { fluxo: Fluxo }) {
@@ -91,6 +95,44 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
     },
     [screenToFlowPosition, setNodes],
   );
+
+  const colar = useCallback(
+    (origem: NoTela[], ligacoes: Edge[], vezes = 1) => {
+      const copia = copiarBlocos(origem, ligacoes, DESLOCAMENTO_DA_COPIA * vezes);
+      if (!copia.nodes.length) return;
+      // Só as cópias ficam selecionadas, prontas para arrastar
+      setNodes((atuais) => [
+        ...atuais.map((n) => (n.selected ? { ...n, selected: false } : n)),
+        ...copia.nodes,
+      ]);
+      setEdges((atuais) => [
+        ...atuais.map((e) => (e.selected ? { ...e, selected: false } : e)),
+        ...copia.edges,
+      ]);
+    },
+    [setNodes, setEdges],
+  );
+
+  // Ctrl+C / Ctrl+V nos blocos, sem atrapalhar o copiar e colar de texto
+  const copiado = useRef<Copiado | null>(null);
+  useEffect(() => {
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      if ((e.target as HTMLElement).closest?.('input, textarea, select')) return;
+      const tecla = e.key.toLowerCase();
+
+      if (tecla === 'c' && !window.getSelection()?.toString()) {
+        const marcados = nodes.filter((n) => n.selected && n.type !== 'inicio');
+        if (marcados.length) copiado.current = { nodes: marcados, edges, vezes: 0 };
+      } else if (tecla === 'v' && copiado.current) {
+        e.preventDefault();
+        copiado.current.vezes += 1; // cada colagem um pouco mais adiante
+        colar(copiado.current.nodes, copiado.current.edges, copiado.current.vezes);
+      }
+    };
+    window.addEventListener('keydown', aoTeclar);
+    return () => window.removeEventListener('keydown', aoTeclar);
+  }, [nodes, edges, colar]);
 
   function soltar(e: DragEvent) {
     const tipo = e.dataTransfer.getData(MIME_BLOCO) as TipoNo;
@@ -266,11 +308,26 @@ function Editor({ fluxo }: { fluxo: Fluxo }) {
               no={selecionado}
               variaveis={variaveis}
               onMudar={(dados) => mudar(selecionado.id, dados)}
+              onDuplicar={() => colar([selecionado], edges)}
               onExcluir={() => excluir(selecionado.id)}
             />
+          ) : selecionados.length > 1 ? (
+            <div className="text-sm text-gray-600 space-y-3">
+              <p>{selecionados.length} blocos selecionados.</p>
+              <button
+                type="button"
+                onClick={() => colar(selecionados, edges)}
+                className="flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:underline"
+              >
+                <Copy size={13} /> Duplicar blocos
+              </button>
+              <p className="text-xs text-gray-400">As ligações entre eles também são copiadas.</p>
+            </div>
           ) : (
             <div className="text-sm text-gray-500 space-y-2">
               <p>Clique em um bloco para editar.</p>
+              <p>Para copiar, selecione o bloco e use Ctrl+C e Ctrl+V.</p>
+              <p>Para selecionar vários, segure Shift e arraste em volta deles.</p>
               <p>Para ligar blocos, arraste do ponto da direita de um até o ponto da esquerda do outro.</p>
               <p>Para apagar uma ligação, clique nela e aperte Delete.</p>
             </div>
